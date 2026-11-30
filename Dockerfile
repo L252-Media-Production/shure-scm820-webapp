@@ -30,11 +30,24 @@ COPY --from=builder /app/client/dist ./client/dist
 
 ENV NODE_ENV=production \
     WS_PORT=8080 \
-    WS_HOST=0.0.0.0
+    WS_HOST=0.0.0.0 \
+    CONFIG_PATH=/data/config.json
+
+# Persisted settings (GUI-saved mixer host). Created here and owned by the unprivileged
+# `node` user so a fresh named volume mounted at /data inherits that ownership.
+RUN mkdir -p /data && chown node:node /data
+VOLUME /data
+
+# All ports are > 1024, so no root privileges are needed
+USER node
 
 # Run with: -p 5004:5004/udp -p 5005:5005/udp so the X-Touch can reach us
 EXPOSE 8080
 EXPOSE 5004/udp
 EXPOSE 5005/udp
+
+# Alpine has busybox wget, not curl
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD wget -q -O /dev/null "http://127.0.0.1:${WS_PORT}/health" || exit 1
 
 CMD ["node", "server/index.js"]
