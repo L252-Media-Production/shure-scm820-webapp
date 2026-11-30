@@ -12,4 +12,5 @@ services:
       XTOUCH_PORT: ${XTOUCH_PORT:-5004}
       WS_HOST: 0.0.0.0
       USE_MOCK: ${USE_MOCK:-false}
+    init: true
     restart: unless-stopped

@@ -218,8 +218,15 @@ sharedBridge.emitter.on('sample', (msg) => {
   xtouchBridge?.applyMeter(msg.levels);
 });
 
+// Connection errors are logged by the bridge itself; this listener keeps the
+// EventEmitter from throwing on unhandled 'error' events.
 sharedBridge.emitter.on('error', (err) => {
-  debug('Bridge error: %s', err.message);
+  debug('Bridge error: %s %s', err.code, err.message);
+});
+
+// Forward TCP connection state (connecting / connected / error + reason) to the UI
+sharedBridge.emitter.on('state', (state) => {
+  broadcastToClients({ type: 'BRIDGE_STATE', ...state });
 });
 
 // ── WebSocket client connections ───────────────────────────────────────────────
@@ -228,6 +235,7 @@ wss.on('connection', (ws) => {
   debug('WS client connected');
 
   sendToClient(ws, { type: 'CONFIG', host: deviceConfig.host, mac: null });
+  sendToClient(ws, { type: 'BRIDGE_STATE', ...sharedBridge.state });
   sendToClient(ws, {
     type: 'XTOUCH_CONFIG',
     localPort: XTOUCH_LOCAL_PORT,
@@ -383,3 +391,37 @@ httpServer.listen(WS_PORT, WS_HOST, () => {
   console.log(`[server] WebSocket server listening on ws://${WS_HOST}:${WS_PORT}`);
   if (USE_MOCK) console.log('[server] Using mock SCM820 device');
 });
+
+// ── Graceful shutdown ──────────────────────────────────────────────────────────
+// Closing the SCM820 session cleanly matters: the device appears to allow only one
+// control session, and a half-open one blocks the next container/npm run from connecting.
+
+const SHUTDOWN_TIMEOUT_MS = 3000;
+let shuttingDown = false;
+
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] ${signal} received — shutting down`);
+
+  const forceExit = setTimeout(() => {
+    console.warn('[server] Shutdown timed out — forcing exit');
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceExit.unref();
+
+  sharedBridge.destroy();
+  xtouchBridge?.destroy();
+  xtouchBridge = null;
+  for (const client of wss.clients) client.close(1001, 'Server shutting down');
+  wss.close();
+  httpServer.closeAllConnections?.();
+  httpServer.close(() => {
+    console.log('[server] Shutdown complete');
+    // Let the bridge flush its FIN before exiting
+    setTimeout(() => process.exit(0), 100).unref();
+  });
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

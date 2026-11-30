@@ -40,6 +40,7 @@ export function useSCM820() {
   const loadingRef = useRef(makeLoadingState());
 
   const setConnected = useMixerStore((s) => s.setConnected);
+  const setBridgeState = useMixerStore((s) => s.setBridgeState);
   const applyRep = useMixerStore((s) => s.applyRep);
   const applyDeviceParam = useMixerStore((s) => s.applyDeviceParam);
   const setDeviceInfo = useMixerStore((s) => s.setDeviceInfo);
@@ -136,6 +137,7 @@ export function useSCM820() {
 
       ws.onclose = () => {
         setConnected(false);
+        setBridgeState(null);
         clearTimeout(loadingRef.current.timer);
         loadingRef.current = makeLoadingState();
         setLoadingProgress(null);
@@ -181,6 +183,10 @@ export function useSCM820() {
             clearTimeout(loadingRef.current.timer);
             loadingRef.current = makeLoadingState();
             setLoadingProgress(null);
+            break;
+
+          case 'BRIDGE_STATE':
+            setBridgeState({ state: msg.state, code: msg.code, reason: msg.reason, host: msg.host, port: msg.port });
             break;
 
           case 'CONFIG':
@@ -262,7 +268,7 @@ export function useSCM820() {
       clearTimeout(loadingRef.current.timer);
       ws?.close();
     };
-  }, [setConnected, applyRep, applyDeviceParam, setDeviceInfo, setXtouchConnected, setXtouchInfo]);
+  }, [setConnected, setBridgeState, applyRep, applyDeviceParam, setDeviceInfo, setXtouchConnected, setXtouchInfo]);
 
   return { sendSet, sendGet, sendTestCommand, meterLevelsRef, debugLogRef, updateDeviceHost, updateXtouchConfig, loadingProgress };
 }
