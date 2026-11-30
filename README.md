@@ -316,6 +316,48 @@ This app closes its session cleanly on `docker stop` / Ctrl-C and uses TCP keepa
 
 On macOS 15+, Docker Desktop needs the **Local Network** permission to reach devices on your LAN. If the container gets `EHOSTUNREACH` / `ETIMEDOUT` while the host can reach the mixer, open **System Settings → Privacy & Security → Local Network**, enable **Docker**, then restart Docker Desktop.
 
+## Releasing
+
+The version lives in the root `package.json` (single source of truth); `client/` and `server/` copies are kept in sync by `scripts/sync-version.mjs`, and the UI's update check compares GitHub release tags (`vX.Y.Z`, leading `v` ignored) against it.
+
+1. Bump the version (updates root, client and server `package.json`/lock files and creates the `vX.Y.Z` commit and tag):
+
+   ```bash
+   npm version 0.9.0 -m "chore(release): v%s"
+   ```
+
+   Or edit the root `package.json` by hand, run `node scripts/sync-version.mjs`, commit, and `git tag v0.9.0`.
+2. Push the commit and the tag:
+
+   ```bash
+   git push && git push origin v0.9.0
+   ```
+
+3. The **Release** workflow checks that the tag matches `package.json`, builds and pushes the Docker image to `ghcr.io/l252-media-production/shure-scm820-webapp`, and creates a GitHub release with generated notes.
+
+CI (`.github/workflows/ci.yml`) runs on every push and pull request: version check, install, client build, and a Docker image build (no push).
+
+### Using the published image
+
+```yaml
+services:
+  scm820:
+    image: ghcr.io/l252-media-production/shure-scm820-webapp:latest
+    ports:
+      - 8080:8080
+      - 5004:5004/udp
+      - 5005:5005/udp
+    environment:
+      SCM820_HOST: ${SCM820_HOST:-192.168.1.100}
+    volumes:
+      - scm820-data:/data
+    init: true
+    restart: unless-stopped
+
+volumes:
+  scm820-data:
+```
+
 ## SCM820 Protocol Notes
 
 The SCM820 communicates over TCP on port 2202 using ASCII envelopes:

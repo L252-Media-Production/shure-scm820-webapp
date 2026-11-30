@@ -1,5 +1,6 @@
 {
   "name": "scm820-webapp",
+  "version": "0.8.0",
   "private": true,
   "scripts": {
     "dev": "concurrently -n server,client -c blue,cyan \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
@@ -7,7 +8,9 @@
     "build": "npm run build --prefix client",
     "start": "npm run start --prefix server",
     "start:mock": "cross-env USE_MOCK=true npm run start --prefix server",
-    "install:all": "npm install && npm install --prefix server && npm install --prefix client"
+    "install:all": "npm install && npm install --prefix server && npm install --prefix client",
+    "version": "node scripts/sync-version.mjs && git add client/package.json client/package-lock.json server/package.json server/package-lock.json",
+    "check:version": "node scripts/sync-version.mjs --check"
   },
   "devDependencies": {
     "concurrently": "^8.2.2",

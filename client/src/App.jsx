@@ -8,8 +8,10 @@ import { DebugDrawer } from './components/DebugDrawer.jsx';
 const GITHUB_RELEASES_API = 'https://api.github.com/repos/L252-Media-Production/shure-scm820-webapp/releases/latest';
 const UPDATE_CHECK_MS = 24 * 60 * 60 * 1000;
 
+// Compare release tags like "v0.9.0" with the app version "0.8.0".
+// Leading "v" and any pre-release/build suffix ("-rc.1", "+sha") are ignored.
 function semverGt(a, b) {
-  const parse = (v) => v.replace(/^v/, '').split('.').map(Number);
+  const parse = (v) => String(v).trim().replace(/^v/i, '').split(/[-+]/)[0].split('.').map((n) => parseInt(n, 10) || 0);
   const pa = parse(a), pb = parse(b);
   for (let i = 0; i < 3; i++) {
     if ((pa[i] || 0) > (pb[i] || 0)) return true;

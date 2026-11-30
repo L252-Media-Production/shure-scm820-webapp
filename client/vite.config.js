@@ -6,7 +6,8 @@ import { fileURLToPath } from 'url';
 import path from 'path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const { version } = JSON.parse(readFileSync(path.join(__dirname, 'package.json'), 'utf-8'));
+// Root package.json is the single source of truth for the app version
+const { version } = JSON.parse(readFileSync(path.join(__dirname, '..', 'package.json'), 'utf-8'));
 
 export default defineConfig({
   define: {
