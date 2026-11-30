@@ -106,6 +106,16 @@ export function useSCM820() {
     }
   }, []);
 
+  // Forget the GUI-saved host; the server falls back to SCM820_HOST
+  const resetDeviceHost = useCallback(async () => {
+    try {
+      const resp = await fetch(`${API_URL}/api/config`, { method: 'DELETE' });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const updateXtouchConfig = useCallback(async ({ auxSwapStrip }) => {
     try {
       const resp = await fetch(`${API_URL}/api/xtouch`, {
@@ -190,7 +200,10 @@ export function useSCM820() {
             break;
 
           case 'CONFIG':
-            setDeviceInfo({ host: msg.host, mac: msg.mac });
+            setDeviceInfo({
+              host: msg.host, mac: msg.mac,
+              ...(msg.source !== undefined ? { hostSource: msg.source, envHost: msg.envHost } : {}),
+            });
             break;
 
           case 'REP': {
@@ -270,5 +283,5 @@ export function useSCM820() {
     };
   }, [setConnected, setBridgeState, applyRep, applyDeviceParam, setDeviceInfo, setXtouchConnected, setXtouchInfo]);
 
-  return { sendSet, sendGet, sendTestCommand, meterLevelsRef, debugLogRef, updateDeviceHost, updateXtouchConfig, loadingProgress };
+  return { sendSet, sendGet, sendTestCommand, meterLevelsRef, debugLogRef, updateDeviceHost, resetDeviceHost, updateXtouchConfig, loadingProgress };
 }

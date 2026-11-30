@@ -57,7 +57,7 @@ function SegBtn({ active, onClick, children }) {
   );
 }
 
-function StatusPopover({ deviceInfo, connected, bridgeState, sendSet, onHostChange, xtouchInfo, xtouchConnected, autoCheckUpdates, onAutoCheckChange, auxSwapStrip, onAuxSwapStripChange }) {
+function StatusPopover({ deviceInfo, connected, bridgeState, sendSet, onHostChange, onHostReset, xtouchInfo, xtouchConnected, autoCheckUpdates, onAutoCheckChange, auxSwapStrip, onAuxSwapStripChange }) {
   const [host, setHost] = useState(deviceInfo.host || '');
   const [expanded, setExpanded] = useState(false);
   const [lastActiveRate, setLastActiveRate] = useState(1000);
@@ -248,6 +248,22 @@ function StatusPopover({ deviceInfo, connected, bridgeState, sendSet, onHostChan
             Connect
           </button>
         </form>
+        <div className="mt-1.5 text-[10px] text-zinc-500 font-mono">
+          {deviceInfo.hostSource === 'saved' ? (
+            <>
+              Saved — overrides SCM820_HOST.{' '}
+              <button
+                type="button"
+                onClick={onHostReset}
+                className="text-blue-400 hover:text-blue-300 underline underline-offset-2"
+              >
+                Reset to {deviceInfo.envHost || 'env default'}
+              </button>
+            </>
+          ) : (
+            'Using SCM820_HOST. A host set here is saved and wins after restart.'
+          )}
+        </div>
       </div>
 
       {/* X-Touch status */}
@@ -306,7 +322,7 @@ function StatusPopover({ deviceInfo, connected, bridgeState, sendSet, onHostChan
 }
 
 export default function App() {
-  const { sendSet, sendGet, sendTestCommand, meterLevelsRef, debugLogRef, updateDeviceHost, updateXtouchConfig, loadingProgress } = useSCM820();
+  const { sendSet, sendGet, sendTestCommand, meterLevelsRef, debugLogRef, updateDeviceHost, resetDeviceHost, updateXtouchConfig, loadingProgress } = useSCM820();
   const connected = useMixerStore((s) => s.connected);
   const bridgeState = useMixerStore((s) => s.bridgeState);
   const status = connectionLabel(connected, bridgeState);
@@ -396,6 +412,11 @@ export default function App() {
     setShowModal(false);
   }
 
+  async function handleHostReset() {
+    await resetDeviceHost();
+    setShowPopover(false);
+  }
+
   async function handleAuxSwapStripChange(strip) {
     setAuxSwapStrip(strip);
     localStorage.setItem('auxSwapStrip', String(strip));
@@ -463,6 +484,7 @@ export default function App() {
                 bridgeState={bridgeState}
                 sendSet={sendSet}
                 onHostChange={handleHostChange}
+                onHostReset={handleHostReset}
                 xtouchInfo={xtouchInfo}
                 xtouchConnected={xtouchConnected}
                 autoCheckUpdates={autoCheckUpdates}

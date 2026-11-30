@@ -11,3 +11,4 @@ client/.env*
 README.md
 CLAUDE.md
 SCM820-command-strings.pdf
+server/config.json
