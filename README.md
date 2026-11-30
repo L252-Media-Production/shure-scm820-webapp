@@ -22,7 +22,7 @@ Browser (React) ←→ WebSocket ←→ Node.js bridge server ←→ TCP port 22
 - Live device info: Device ID, serial number, firmware version, network configuration
 - Fader resolution toggle (Coarse / Fine) per channel strip
 - In-browser debug console with live audio command traffic and a **Hide Peaks** filter (on by default)
-- Tab bar with reorderable tabs (session-based); IntelliMix and DFR tabs show "Coming Soon!"
+- Tab bar with reorderable tabs (session-based): Inputs, Outputs, IntelliMix, DFR
 - Automatic update check — checks GitHub releases every 24 hours; amber **ⓘ** icon in the header when a new release is available
 - **Automatically Check For Updates** preference in the status popover (enabled by default, persisted in `localStorage`)
 - PWA — installable from the browser on desktop and mobile
@@ -231,6 +231,8 @@ The console shows a live, timestamped log of all inbound (`←`) and outbound (`
         │   ├── Fader.jsx        # Fader with Coarse/Fine resolution toggle
         │   ├── MasterSection.jsx
         │   ├── OutputTab.jsx
+        │   ├── IntelliMixTab.jsx
+        │   ├── DfrTab.jsx
         │   ├── VUMeter.jsx
         │   ├── MixerLayout.jsx
         │   ├── DebugDrawer.jsx  # Pull-up debug console

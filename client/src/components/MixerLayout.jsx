@@ -36,16 +36,6 @@ function saveTabOrder(tabs) {
   } catch {}
 }
 
-function ComingSoon({ label }) {
-  return (
-    <div className="flex flex-col items-center justify-center flex-1 gap-3 py-20 text-zinc-600">
-      <div className="text-4xl">🚧</div>
-      <div className="text-lg font-bold text-zinc-500">{label}</div>
-      <div className="text-sm font-mono">Coming Soon!</div>
-    </div>
-  );
-}
-
 export function MixerLayout({ sendSet, meterLevelsRef }) {
   const channels = useMixerStore((s) => s.channels);
   const [tabs, setTabs] = useState(loadTabOrder);
