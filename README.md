@@ -100,17 +100,40 @@ The included `Dockerfile` builds a single production image: the React client is 
 SCM820_HOST=192.168.1.50
 ```
 
-### Quick start
+### Quick start (published image — nothing is built on the device)
+
+Multi-arch images (`linux/amd64`, `linux/arm64` — x86 servers, Apple Silicon, Raspberry Pi 4/5 with a 64-bit OS) are published to `ghcr.io/l252-media-production/shure-scm820-webapp`:
+
+| Tag | Built from |
+|---|---|
+| `latest` | newest release |
+| `0.9.0`, `0.9` | that release / newest patch of that minor |
+| `edge` | every push to `main` (may be unstable) |
+
+On any host, with just [`compose.example.yml`](compose.example.yml) (no source checkout needed):
 
 ```bash
-# Real hardware
-SCM820_HOST=192.168.1.x docker compose up -d --build
+curl -O https://raw.githubusercontent.com/L252-Media-Production/shure-scm820-webapp/main/compose.example.yml
+SCM820_HOST=192.168.1.x docker compose -f compose.example.yml up -d
+```
 
-# Mock device (no hardware needed)
-USE_MOCK=true docker compose up -d --build
+Or with plain `docker run`:
+
+```bash
+docker run -d --name scm820 --init --restart unless-stopped -p 8080:8080 -p 5004:5004/udp -p 5005:5005/udp -e SCM820_HOST=192.168.1.x -v scm820-data:/data ghcr.io/l252-media-production/shure-scm820-webapp:latest
+```
+
+From a checkout, `compose.yml` uses the same image but can also build it:
+
+```bash
+docker compose pull && docker compose up -d     # published image (SCM820_TAG=edge|0.9.0|… to pin)
+docker compose up -d --build                     # build locally from this checkout
+USE_MOCK=true docker compose up -d               # mock device, no hardware needed
 ```
 
 The app is available at `http://<host>:8080` and is installable as a PWA from any browser on the network. `docker compose ps` shows the container as `healthy` once the server is up.
+
+The published images are built **without** `VITE_WS_URL`: the browser derives the WebSocket URL from `window.location.host` at runtime, so the same image works on any host, port or hostname. Only if you put it behind a reverse proxy that serves the WebSocket elsewhere do you need a custom build: `docker build --build-arg VITE_WS_URL=wss://mixer.example/ws -t scm820-webapp .`
 
 ### Mixer host: env vs. GUI
 
@@ -129,6 +152,7 @@ docker compose exec scm820 rm /data/config.json && docker compose restart
 
 | Variable | Default | Description |
 |---|---|---|
+| `SCM820_TAG` | `latest` | Image tag used by `compose.yml` / `compose.example.yml` (`edge`, `0.9.0`, `0.9`, …) |
 | `SCM820_HOST` | `192.168.1.100` in `compose.yml` (`127.0.0.1` outside Docker) | IP or hostname of the SCM820. Only used until a host is saved from the GUI. |
 | `SCM820_PORT` | `2202` | TCP port (always 2202 for real hardware) |
 | `WS_PORT` | `8080` | WebSocket / HTTP server port inside the container |
@@ -228,7 +252,10 @@ The console shows a live, timestamped log of all inbound (`←`) and outbound (`
 ```
 /
 ├── Dockerfile
-├── compose.yml
+├── compose.yml           # published image + local build
+├── compose.example.yml   # published image only, for any host
+├── scripts/sync-version.mjs  # root package.json → client/server version sync/check
+├── .github/workflows/    # ci.yml (build + smoke test), release.yml (GHCR + releases)
 ├── server/
 │   ├── index.js          # HTTP + WebSocket server entry point; serves client/dist
 │   ├── bridge.js         # TCP ↔ WebSocket bridge: keepalive, timeouts, auto-reconnect
@@ -333,30 +360,13 @@ The version lives in the root `package.json` (single source of truth); `client/`
    git push && git push origin v0.9.0
    ```
 
-3. The **Release** workflow checks that the tag matches `package.json`, builds and pushes the Docker image to `ghcr.io/l252-media-production/shure-scm820-webapp`, and creates a GitHub release with generated notes.
+3. The **Release** workflow (`.github/workflows/release.yml`) checks that the tag matches `package.json`, builds a multi-arch image (`linux/amd64` + `linux/arm64`, Buildx + QEMU) and pushes it to `ghcr.io/l252-media-production/shure-scm820-webapp` as `X.Y.Z`, `X.Y` and `latest`, then creates a GitHub release with generated notes. Every push to `main` also publishes an `edge` image.
 
-CI (`.github/workflows/ci.yml`) runs on every push and pull request: version check, install, client build, and a Docker image build (no push).
+> **One-time step after the first publish:** GHCR packages start out **private**. Open the repository on GitHub → **Packages** → `shure-scm820-webapp` → **Package settings** → **Change visibility** → **Public**, otherwise `docker pull` on other machines fails with `unauthorized`/`denied`.
 
-### Using the published image
+CI (`.github/workflows/ci.yml`) runs on every push and pull request: version check, install, client build, Docker image build (no push), and a smoke test that runs the image with `USE_MOCK=true`, waits for `/health` and the container healthcheck, and checks that `docker stop` is fast.
 
-```yaml
-services:
-  scm820:
-    image: ghcr.io/l252-media-production/shure-scm820-webapp:latest
-    ports:
-      - 8080:8080
-      - 5004:5004/udp
-      - 5005:5005/udp
-    environment:
-      SCM820_HOST: ${SCM820_HOST:-192.168.1.100}
-    volumes:
-      - scm820-data:/data
-    init: true
-    restart: unless-stopped
-
-volumes:
-  scm820-data:
-```
+See [`compose.example.yml`](compose.example.yml) for a ready-to-use compose file for the published image.
 
 ## SCM820 Protocol Notes
 

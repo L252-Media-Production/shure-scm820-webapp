@@ -1,5 +1,8 @@
 services:
   scm820:
+    # `docker compose pull && docker compose up -d` uses the published image;
+    # `docker compose up -d --build` builds it locally from this checkout instead.
+    image: ghcr.io/l252-media-production/shure-scm820-webapp:${SCM820_TAG:-latest}
     build: .
     ports:
       - 8080:8080

@@ -55,3 +55,27 @@ jobs:
           tags: scm820:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Smoke test (mock device, /health)
+        run: |
+          docker run -d --name scm820-smoke -p 8080:8080 -e USE_MOCK=true scm820:ci
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health; then echo; break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health | grep -q '"status":"ok"'
+          # The image HEALTHCHECK should agree
+          for _ in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' scm820-smoke)
+            [ "$status" = healthy ] && break
+            sleep 2
+          done
+          echo "container health: $status"
+          [ "$status" = healthy ]
+          # Clean shutdown well under docker's 10s kill timeout
+          start=$(date +%s); docker stop scm820-smoke; took=$(( $(date +%s) - start ))
+          echo "docker stop took ${took}s"; [ "$took" -lt 5 ]
+
+      - name: Container logs
+        if: always()
+        run: docker logs scm820-smoke 2>&1 | grep -v 'SCM820\]' || true

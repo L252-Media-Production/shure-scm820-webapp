@@ -1,5 +1,7 @@
 # ── Stage 1: build the React client ──────────────────────────────────────────
-FROM node:20-alpine AS builder
+# The client bundle is platform-independent, so build it natively on the build host
+# ($BUILDPLATFORM) even for multi-arch images — avoids running Vite/sharp under QEMU.
+FROM --platform=$BUILDPLATFORM node:20-alpine AS builder
 WORKDIR /app
 
 # Root package.json is required — server has a "file:.." workspace dep on it
@@ -10,8 +12,9 @@ RUN npm ci --prefix client
 
 COPY client/ ./client/
 
-# Optional: override the WebSocket URL baked into the client bundle.
-# Defaults to window.location.hostname:8080 at runtime (no arg needed for standard setups).
+# Optional: override the WebSocket URL baked into the client bundle. Leave it unset
+# (as the published images do) so the client derives it from window.location.host at
+# runtime and one image works on any host.
 ARG VITE_WS_URL
 ENV VITE_WS_URL=$VITE_WS_URL
 
