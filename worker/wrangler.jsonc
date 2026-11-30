@@ -3,6 +3,8 @@
   "name": "scm820-iwa",
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
+  // Installed IWAs poll this host's /update.json (baked into the bundle at build time).
+  "routes": [{ "pattern": "shure.twomediapros.com", "custom_domain": true }],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
