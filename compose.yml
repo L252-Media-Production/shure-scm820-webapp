@@ -1,5 +1,8 @@
 services:
   scm820:
+    # `docker compose pull && docker compose up -d` uses the published image;
+    # `docker compose up -d --build` builds it locally from this checkout instead.
+    image: ghcr.io/l252-media-production/shure-scm820-webapp:${SCM820_TAG:-latest}
     build: .
     ports:
       - 8080:8080
@@ -12,4 +15,20 @@ services:
       XTOUCH_PORT: ${XTOUCH_PORT:-5004}
       WS_HOST: 0.0.0.0
       USE_MOCK: ${USE_MOCK:-false}
+      # Host saved from the GUI is persisted here and wins over SCM820_HOST
+      CONFIG_PATH: /data/config.json
+      # Optional verbose logging, e.g. DEBUG=scm820:*
+      DEBUG: ${DEBUG:-}
+    volumes:
+      - scm820-data:/data
+    init: true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
     restart: unless-stopped
+
+volumes:
+  scm820-data:

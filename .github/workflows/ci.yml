@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+            server/package-lock.json
+
+      - name: Check version consistency
+        run: npm run check:version
+
+      - name: Install
+        run: |
+          npm ci
+          npm ci --prefix client
+          npm ci --prefix server
+
+      - name: Syntax-check server
+        run: for f in server/*.js; do node --check "$f"; done
+
+      - name: Build client
+        run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: scm820:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test (mock device, /health)
+        run: |
+          docker run -d --name scm820-smoke -p 8080:8080 -e USE_MOCK=true scm820:ci
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health; then echo; break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health | grep -q '"status":"ok"'
+          # The image HEALTHCHECK should agree
+          for _ in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' scm820-smoke)
+            [ "$status" = healthy ] && break
+            sleep 2
+          done
+          echo "container health: $status"
+          [ "$status" = healthy ]
+          # Clean shutdown well under docker's 10s kill timeout
+          start=$(date +%s); docker stop scm820-smoke; took=$(( $(date +%s) - start ))
+          echo "docker stop took ${took}s"; [ "$took" -lt 5 ]
+
+      - name: Container logs
+        if: always()
+        run: docker logs scm820-smoke 2>&1 | grep -v 'SCM820\]' || true

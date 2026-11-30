@@ -10,6 +10,7 @@ import debugLib from 'debug';
 import { createBridge } from './bridge.js';
 import { startMock } from './mock.js';
 import { createXtouchBridge } from './xtouchBridge.js';
+import { CONFIG_PATH, loadConfig, saveConfig, clearConfig, normalizeHost } from './configStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STATIC_DIR = path.resolve(__dirname, '../client/dist');
@@ -44,10 +45,21 @@ const GLOBAL_PARAMS = [
   'INPUT_METER_MODE', 'METER_TYPE', 'HEADPHONE_SOURCE', 'DISABLE_LEDS', 'REAR_PANEL_LOCK',
 ];
 
+// Host precedence: a host saved from the GUI (CONFIG_PATH) wins; SCM820_HOST is only
+// the default until one is saved. DELETE /api/config clears the saved host.
+const ENV_HOST = process.env.SCM820_HOST || '127.0.0.1';
+const savedHost = loadConfig().host;
 const deviceConfig = {
-  host: process.env.SCM820_HOST || '127.0.0.1',
+  host: savedHost || ENV_HOST,
   port: SCM820_PORT,
+  source: savedHost ? 'saved' : 'env',
 };
+console.log(`[config] Mixer host ${deviceConfig.host} (${savedHost ? `saved in ${CONFIG_PATH}` : 'from SCM820_HOST / default'})`);
+
+// Payload for CONFIG WS messages
+function configPayload(mac = null) {
+  return { type: 'CONFIG', host: deviceConfig.host, mac, source: deviceConfig.source, envHost: ENV_HOST };
+}
 
 const XTOUCH_LOCAL_PORT = parseInt(process.env.XTOUCH_PORT, 10) || 5004;
 
@@ -195,7 +207,7 @@ sharedBridge.emitter.on('connected', async () => {
   broadcastToClients({ type: 'CONNECTED', host: deviceConfig.host, mac: null });
   const mac = await lookupMac(deviceConfig.host);
   debug('MAC: %s', mac);
-  broadcastToClients({ type: 'CONFIG', host: deviceConfig.host, mac });
+  broadcastToClients(configPayload(mac));
 });
 
 sharedBridge.emitter.on('disconnected', () => {
@@ -218,8 +230,15 @@ sharedBridge.emitter.on('sample', (msg) => {
   xtouchBridge?.applyMeter(msg.levels);
 });
 
+// Connection errors are logged by the bridge itself; this listener keeps the
+// EventEmitter from throwing on unhandled 'error' events.
 sharedBridge.emitter.on('error', (err) => {
-  debug('Bridge error: %s', err.message);
+  debug('Bridge error: %s %s', err.code, err.message);
+});
+
+// Forward TCP connection state (connecting / connected / error + reason) to the UI
+sharedBridge.emitter.on('state', (state) => {
+  broadcastToClients({ type: 'BRIDGE_STATE', ...state });
 });
 
 // ── WebSocket client connections ───────────────────────────────────────────────
@@ -227,7 +246,8 @@ sharedBridge.emitter.on('error', (err) => {
 wss.on('connection', (ws) => {
   debug('WS client connected');
 
-  sendToClient(ws, { type: 'CONFIG', host: deviceConfig.host, mac: null });
+  sendToClient(ws, configPayload());
+  sendToClient(ws, { type: 'BRIDGE_STATE', ...sharedBridge.state });
   sendToClient(ws, {
     type: 'XTOUCH_CONFIG',
     localPort: XTOUCH_LOCAL_PORT,
@@ -244,7 +264,7 @@ wss.on('connection', (ws) => {
     sendToClient(ws, { type: 'CONNECTED', host: deviceConfig.host, mac: null });
     lookupMac(deviceConfig.host).then((mac) => {
       debug('MAC: %s', mac);
-      sendToClient(ws, { type: 'CONFIG', host: deviceConfig.host, mac });
+      sendToClient(ws, configPayload(mac));
     });
   }
 
@@ -269,6 +289,16 @@ wss.on('connection', (ws) => {
   ws.on('error', (err) => debug('WS client error: %s', err.message));
 });
 
+// Point the shared bridge at a new host, then kick all WS clients so they re-subscribe
+// and get a fresh INIT_START once the bridge reconnects.
+function applyHost(host, source) {
+  console.log(`[config] Mixer host set to ${host} (${source === 'saved' ? `saved in ${CONFIG_PATH}` : 'reset to SCM820_HOST'})`);
+  deviceConfig.host = host;
+  deviceConfig.source = source;
+  sharedBridge.reconnectTo(host);
+  for (const client of wss.clients) client.close(1001, 'Host changed');
+}
+
 async function handleHttpRequest(req, res) {
   const corsHeaders = {
     'Content-Type': 'application/json',
@@ -278,7 +308,7 @@ async function handleHttpRequest(req, res) {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       ...corsHeaders,
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
     });
     res.end();
@@ -293,7 +323,9 @@ async function handleHttpRequest(req, res) {
 
   if (req.url === '/api/config' && req.method === 'GET') {
     res.writeHead(200, corsHeaders);
-    res.end(JSON.stringify({ host: deviceConfig.host, port: deviceConfig.port }));
+    res.end(JSON.stringify({
+      host: deviceConfig.host, port: deviceConfig.port, source: deviceConfig.source, envHost: ENV_HOST,
+    }));
     return;
   }
 
@@ -301,26 +333,41 @@ async function handleHttpRequest(req, res) {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
+      let host;
       try {
-        const { host } = JSON.parse(body);
-        if (!host || typeof host !== 'string' || !host.trim()) throw new Error('invalid host');
-
-        deviceConfig.host = host.trim();
-
-        // Reconnect the shared bridge to the new host, then kick all WS clients so
-        // they re-subscribe and get a fresh INIT_START once the bridge reconnects.
-        sharedBridge.reconnectTo(deviceConfig.host);
-        for (const client of wss.clients) {
-          client.close(1001, 'Host changed');
-        }
-
-        res.writeHead(200, corsHeaders);
-        res.end(JSON.stringify({ ok: true }));
+        host = normalizeHost(JSON.parse(body).host);
       } catch {
-        res.writeHead(400, corsHeaders);
-        res.end(JSON.stringify({ error: 'Invalid request body' }));
+        host = null;
       }
+      if (!host) {
+        res.writeHead(400, corsHeaders);
+        res.end(JSON.stringify({ error: 'Invalid request body: host must be an IPv4/IPv6 address or hostname' }));
+        return;
+      }
+      try {
+        saveConfig({ host });
+      } catch (err) {
+        console.warn(`[config] Could not save ${CONFIG_PATH}: ${err.message} — host change applies until restart`);
+      }
+      applyHost(host, 'saved');
+      res.writeHead(200, corsHeaders);
+      res.end(JSON.stringify({ ok: true }));
     });
+    return;
+  }
+
+  // Forget the GUI-saved host and fall back to SCM820_HOST
+  if (req.url === '/api/config' && req.method === 'DELETE') {
+    try {
+      clearConfig();
+    } catch (err) {
+      res.writeHead(500, corsHeaders);
+      res.end(JSON.stringify({ error: err.message }));
+      return;
+    }
+    applyHost(ENV_HOST, 'env');
+    res.writeHead(200, corsHeaders);
+    res.end(JSON.stringify({ ok: true, host: ENV_HOST }));
     return;
   }
 
@@ -383,3 +430,37 @@ httpServer.listen(WS_PORT, WS_HOST, () => {
   console.log(`[server] WebSocket server listening on ws://${WS_HOST}:${WS_PORT}`);
   if (USE_MOCK) console.log('[server] Using mock SCM820 device');
 });
+
+// ── Graceful shutdown ──────────────────────────────────────────────────────────
+// Closing the SCM820 session cleanly matters: the device appears to allow only one
+// control session, and a half-open one blocks the next container/npm run from connecting.
+
+const SHUTDOWN_TIMEOUT_MS = 3000;
+let shuttingDown = false;
+
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] ${signal} received — shutting down`);
+
+  const forceExit = setTimeout(() => {
+    console.warn('[server] Shutdown timed out — forcing exit');
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceExit.unref();
+
+  sharedBridge.destroy();
+  xtouchBridge?.destroy();
+  xtouchBridge = null;
+  for (const client of wss.clients) client.close(1001, 'Server shutting down');
+  wss.close();
+  httpServer.closeAllConnections?.();
+  httpServer.close(() => {
+    console.log('[server] Shutdown complete');
+    // Let the bridge flush its FIN before exiting
+    setTimeout(() => process.exit(0), 100).unref();
+  });
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

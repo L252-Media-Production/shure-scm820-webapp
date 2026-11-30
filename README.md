@@ -22,7 +22,7 @@ Browser (React) ←→ WebSocket ←→ Node.js bridge server ←→ TCP port 22
 - Live device info: Device ID, serial number, firmware version, network configuration
 - Fader resolution toggle (Coarse / Fine) per channel strip
 - In-browser debug console with live audio command traffic and a **Hide Peaks** filter (on by default)
-- Tab bar with reorderable tabs (session-based); IntelliMix and DFR tabs show "Coming Soon!"
+- Tab bar with reorderable tabs (session-based): Inputs, Outputs, IntelliMix, DFR
 - Automatic update check — checks GitHub releases every 24 hours; amber **ⓘ** icon in the header when a new release is available
 - **Automatically Check For Updates** preference in the status popover (enabled by default, persisted in `localStorage`)
 - PWA — installable from the browser on desktop and mobile
@@ -89,38 +89,78 @@ npm start --prefix server
 
 ## Docker
 
-The included `Dockerfile` builds a single production image: the React client is compiled in a build stage and the output is served as static files by the Node.js server alongside the WebSocket endpoint — all on one port.
+The included `Dockerfile` builds a single production image: the React client is compiled in a build stage and the output is served as static files by the Node.js server alongside the WebSocket endpoint — all on one port. The container runs as the unprivileged `node` user, has a healthcheck on `/health`, and shuts down cleanly on `docker stop` (it closes the SCM820 session so the next start can connect).
 
-### Quick start
+### Where Docker gets its settings
 
-```bash
-# Real hardware
-SCM820_HOST=192.168.1.x docker compose up --build
+`server/.env` is **not** used by Docker — `.dockerignore` keeps it out of the image. Compose reads variables from your shell or from a `.env` file **next to `compose.yml`** (the repo root):
 
-# Mock device (no hardware needed)
-USE_MOCK=true docker compose up --build
+```env
+# ./.env (next to compose.yml)
+SCM820_HOST=192.168.1.50
 ```
 
-The app is available at `http://<host>:8080` and is installable as a PWA from any browser on the network.
+### Quick start (published image — nothing is built on the device)
 
-### Custom WebSocket URL
+Multi-arch images (`linux/amd64`, `linux/arm64` — x86 servers, Apple Silicon, Raspberry Pi 4/5 with a 64-bit OS) are published to `ghcr.io/l252-media-production/shure-scm820-webapp`:
 
-By default the client derives the WebSocket URL from `window.location.host`, so it always connects back to the same server that served the page. If you need to override this (e.g. reverse proxy with a different port), pass a build argument:
+| Tag | Built from |
+|---|---|
+| `latest` | newest release |
+| `0.9.0`, `0.9` | that release / newest patch of that minor |
+| `edge` | every push to `main` (may be unstable) |
+
+On any host, with just [`compose.example.yml`](compose.example.yml) (no source checkout needed):
 
 ```bash
-docker build --build-arg VITE_WS_URL=ws://mixer.local:80 -t scm820-webapp .
+curl -O https://raw.githubusercontent.com/L252-Media-Production/shure-scm820-webapp/main/compose.example.yml
+SCM820_HOST=192.168.1.x docker compose -f compose.example.yml up -d
+```
+
+Or with plain `docker run`:
+
+```bash
+docker run -d --name scm820 --init --restart unless-stopped -p 8080:8080 -p 5004:5004/udp -p 5005:5005/udp -e SCM820_HOST=192.168.1.x -v scm820-data:/data ghcr.io/l252-media-production/shure-scm820-webapp:latest
+```
+
+From a checkout, `compose.yml` uses the same image but can also build it:
+
+```bash
+docker compose pull && docker compose up -d     # published image (SCM820_TAG=edge|0.9.0|… to pin)
+docker compose up -d --build                     # build locally from this checkout
+USE_MOCK=true docker compose up -d               # mock device, no hardware needed
+```
+
+The app is available at `http://<host>:8080` and is installable as a PWA from any browser on the network. `docker compose ps` shows the container as `healthy` once the server is up.
+
+The published images are built **without** `VITE_WS_URL`: the browser derives the WebSocket URL from `window.location.host` at runtime, so the same image works on any host, port or hostname. Only if you put it behind a reverse proxy that serves the WebSocket elsewhere do you need a custom build: `docker build --build-arg VITE_WS_URL=wss://mixer.example/ws -t scm820-webapp .`
+
+### Mixer host: env vs. GUI
+
+The mixer IP can be set two ways:
+
+1. `SCM820_HOST` (env) — the starting value. `compose.yml` defaults it to `192.168.1.100` if you don't set it.
+2. The GUI (status indicator → **Device IP** → Connect). This value is **saved** to `CONFIG_PATH` (`/data/config.json`, on the `scm820-data` named volume) and **wins over `SCM820_HOST`** on every later start, including after `docker compose restart` or recreating the container.
+
+To go back to `SCM820_HOST`, click **Reset to …** under the Device IP field in the status popover, call `curl -X DELETE http://<host>:8080/api/config`, or delete the file:
+
+```bash
+docker compose exec scm820 rm /data/config.json && docker compose restart
 ```
 
 ### Environment variables
 
 | Variable | Default | Description |
 |---|---|---|
-| `SCM820_HOST` | `127.0.0.1` | IP address of the SCM820 |
+| `SCM820_TAG` | `latest` | Image tag used by `compose.yml` / `compose.example.yml` (`edge`, `0.9.0`, `0.9`, …) |
+| `SCM820_HOST` | `192.168.1.100` in `compose.yml` (`127.0.0.1` outside Docker) | IP or hostname of the SCM820. Only used until a host is saved from the GUI. |
 | `SCM820_PORT` | `2202` | TCP port (always 2202 for real hardware) |
-| `WS_PORT` | `8080` | WebSocket / HTTP server port |
+| `WS_PORT` | `8080` | WebSocket / HTTP server port inside the container |
 | `WS_HOST` | `0.0.0.0` | Bind address |
 | `USE_MOCK` | `false` | Set to `true` to use the built-in mock device |
 | `XTOUCH_PORT` | `5004` | UDP control port for the X-Touch Apple MIDI session (data port = this + 1) |
+| `CONFIG_PATH` | `/data/config.json` in Docker, `server/config.json` locally | Where the GUI-saved mixer host is stored |
+| `DEBUG` | *(empty)* | Set to `scm820:*` for verbose server logging |
 
 ## Behringer X-Touch Integration
 
@@ -212,10 +252,14 @@ The console shows a live, timestamped log of all inbound (`←`) and outbound (`
 ```
 /
 ├── Dockerfile
-├── compose.yml
+├── compose.yml           # published image + local build
+├── compose.example.yml   # published image only, for any host
+├── scripts/sync-version.mjs  # root package.json → client/server version sync/check
+├── .github/workflows/    # ci.yml (build + smoke test), release.yml (GHCR + releases)
 ├── server/
 │   ├── index.js          # HTTP + WebSocket server entry point; serves client/dist
-│   ├── bridge.js         # TCP ↔ WebSocket bridge with auto-reconnect
+│   ├── bridge.js         # TCP ↔ WebSocket bridge: keepalive, timeouts, auto-reconnect
+│   ├── configStore.js    # Persisted settings (GUI-saved mixer host) at CONFIG_PATH
 │   ├── parser.js         # SCM820 message parser and serializer
 │   ├── mock.js           # Mock SCM820 device (responds to all GET/SET commands)
 │   ├── xtouchBridge.js   # MCU ↔ SCM820 mapping, shadow state, LED/fader/meter logic
@@ -231,6 +275,8 @@ The console shows a live, timestamped log of all inbound (`←`) and outbound (`
         │   ├── Fader.jsx        # Fader with Coarse/Fine resolution toggle
         │   ├── MasterSection.jsx
         │   ├── OutputTab.jsx
+        │   ├── IntelliMixTab.jsx
+        │   ├── DfrTab.jsx
         │   ├── VUMeter.jsx
         │   ├── MixerLayout.jsx
         │   ├── DebugDrawer.jsx  # Pull-up debug console
@@ -247,13 +293,80 @@ Click the **Debug Console** handle at the bottom of the UI to view live audio co
 
 ### Server-side TCP logging
 
-Enable verbose TCP frame logging with the `DEBUG` environment variable:
+Without `DEBUG`, the server logs connection events (connect, disconnect, reconnect, errors with `host:port` and error code) and all non-metering TCP frames prefixed with `[→ SCM820]` and `[← SCM820]`. For verbose logging set `DEBUG`:
 
 ```bash
-DEBUG=scm820:* npm run dev --prefix server
+DEBUG=scm820:* npm run dev --prefix server      # local
+DEBUG=scm820:* docker compose up -d              # Docker
 ```
 
-Without `DEBUG`, the server logs all non-SAMPLE TCP frames to stdout prefixed with `[→ SCM820]` and `[← SCM820]`.
+## Troubleshooting
+
+### The header says "Mixer unreachable" or "Connection refused"
+
+The status indicator shows why the server can't reach the SCM820 (hover it, or open it for the full reason and error code). The same line appears in the server log (`docker compose logs -f scm820`).
+
+| Code | Meaning | What to check |
+|---|---|---|
+| `ETIMEDOUT` | No answer within 5 s | Wrong IP, mixer off, firewall, or the container can't reach that subnet |
+| `EHOSTUNREACH` / `ENETUNREACH` | No route to the mixer | Different subnet/VLAN, wrong IP, or (macOS) Docker's Local Network permission |
+| `ECONNREFUSED` | Host is up but rejected port 2202 | Another control client is holding the session (see below) |
+| `SESSION_CLOSED` / `ECONNRESET` | Mixer accepted, then dropped the connection | Usually another client holding the session |
+| `ENOTFOUND` / `EAI_AGAIN` | Hostname didn't resolve | Use the IP address instead |
+
+The server retries every 3 seconds, so once the cause is fixed it reconnects on its own.
+
+### Test reachability from inside the container
+
+```bash
+docker compose exec scm820 nc -vz -w3 192.168.1.x 2202
+```
+
+Exit code `0` means port 2202 is reachable from the container. If this fails but the same command works on the host, the problem is Docker networking (or macOS permissions), not the app.
+
+### Stale session ("works only after another client connects")
+
+The SCM820 appears to allow only **one control session** at a time. If a previous run (an `npm run dev`, an old container, Shure's own software) left a half-open session, the container can't connect until that session is released. Symptoms: `ECONNREFUSED` or `SESSION_CLOSED` in a loop, and the mixer starts working as soon as some other client opens and closes a connection.
+
+Fix:
+
+1. Stop every other client talking to the mixer on port 2202 (other `npm` runs, old containers, Shure Designer / web apps).
+2. If it's still stuck, open and close one connection yourself to clear it:
+
+   ```bash
+   printf '< GET DEVICE_ID >\r\n' | nc -w3 192.168.1.x 2202
+   ```
+
+This app closes its session cleanly on `docker stop` / Ctrl-C and uses TCP keepalive, which should prevent new stale sessions.
+
+### macOS (Docker Desktop): Local Network permission
+
+On macOS 15+, Docker Desktop needs the **Local Network** permission to reach devices on your LAN. If the container gets `EHOSTUNREACH` / `ETIMEDOUT` while the host can reach the mixer, open **System Settings → Privacy & Security → Local Network**, enable **Docker**, then restart Docker Desktop.
+
+## Releasing
+
+The version lives in the root `package.json` (single source of truth); `client/` and `server/` copies are kept in sync by `scripts/sync-version.mjs`, and the UI's update check compares GitHub release tags (`vX.Y.Z`, leading `v` ignored) against it.
+
+1. Bump the version (updates root, client and server `package.json`/lock files and creates the `vX.Y.Z` commit and tag):
+
+   ```bash
+   npm version 0.9.0 -m "chore(release): v%s"
+   ```
+
+   Or edit the root `package.json` by hand, run `node scripts/sync-version.mjs`, commit, and `git tag v0.9.0`.
+2. Push the commit and the tag:
+
+   ```bash
+   git push && git push origin v0.9.0
+   ```
+
+3. The **Release** workflow (`.github/workflows/release.yml`) checks that the tag matches `package.json`, builds a multi-arch image (`linux/amd64` + `linux/arm64`, Buildx + QEMU) and pushes it to `ghcr.io/l252-media-production/shure-scm820-webapp` as `X.Y.Z`, `X.Y` and `latest`, then creates a GitHub release with generated notes. Every push to `main` also publishes an `edge` image.
+
+> **One-time step after the first publish:** GHCR packages start out **private**. Open the repository on GitHub → **Packages** → `shure-scm820-webapp` → **Package settings** → **Change visibility** → **Public**, otherwise `docker pull` on other machines fails with `unauthorized`/`denied`.
+
+CI (`.github/workflows/ci.yml`) runs on every push and pull request: version check, install, client build, Docker image build (no push), and a smoke test that runs the image with `USE_MOCK=true`, waits for `/health` and the container healthcheck, and checks that `docker stop` is fast.
+
+See [`compose.example.yml`](compose.example.yml) for a ready-to-use compose file for the published image.
 
 ## SCM820 Protocol Notes
 

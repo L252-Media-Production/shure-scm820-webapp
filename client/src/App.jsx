@@ -8,14 +8,27 @@ import { DebugDrawer } from './components/DebugDrawer.jsx';
 const GITHUB_RELEASES_API = 'https://api.github.com/repos/L252-Media-Production/shure-scm820-webapp/releases/latest';
 const UPDATE_CHECK_MS = 24 * 60 * 60 * 1000;
 
+// Compare release tags like "v0.9.0" with the app version "0.8.0".
+// Leading "v" and any pre-release/build suffix ("-rc.1", "+sha") are ignored.
 function semverGt(a, b) {
-  const parse = (v) => v.replace(/^v/, '').split('.').map(Number);
+  const parse = (v) => String(v).trim().replace(/^v/i, '').split(/[-+]/)[0].split('.').map((n) => parseInt(n, 10) || 0);
   const pa = parse(a), pb = parse(b);
   for (let i = 0; i < 3; i++) {
     if ((pa[i] || 0) > (pb[i] || 0)) return true;
     if ((pa[i] || 0) < (pb[i] || 0)) return false;
   }
   return false;
+}
+
+// Short header label + full reason for the current connection state
+function connectionLabel(connected, bridgeState) {
+  if (connected) return { short: 'Connected', reason: null };
+  if (bridgeState?.code) {
+    const refused = ['ECONNREFUSED', 'ECONNRESET', 'SESSION_CLOSED'].includes(bridgeState.code);
+    return { short: refused ? 'Connection refused' : 'Mixer unreachable', reason: bridgeState.reason };
+  }
+  if (bridgeState?.state === 'connecting') return { short: 'Connecting…', reason: null };
+  return { short: 'Disconnected', reason: null };
 }
 
 function InfoRow({ label, value }) {
@@ -46,7 +59,7 @@ function SegBtn({ active, onClick, children }) {
   );
 }
 
-function StatusPopover({ deviceInfo, connected, sendSet, onHostChange, xtouchInfo, xtouchConnected, autoCheckUpdates, onAutoCheckChange, auxSwapStrip, onAuxSwapStripChange }) {
+function StatusPopover({ deviceInfo, connected, bridgeState, sendSet, onHostChange, onHostReset, xtouchInfo, xtouchConnected, autoCheckUpdates, onAutoCheckChange, auxSwapStrip, onAuxSwapStripChange }) {
   const [host, setHost] = useState(deviceInfo.host || '');
   const [expanded, setExpanded] = useState(false);
   const [lastActiveRate, setLastActiveRate] = useState(1000);
@@ -77,9 +90,14 @@ function StatusPopover({ deviceInfo, connected, sendSet, onHostChange, xtouchInf
         <div className="flex justify-between">
           <span className="text-zinc-500">Status</span>
           <span className={connected ? 'text-green-400 font-mono' : 'text-red-400 font-mono'}>
-            {connected ? 'Connected' : 'Disconnected'}
+            {connectionLabel(connected, bridgeState).short}
           </span>
         </div>
+        {!connected && bridgeState?.reason && (
+          <div className="text-[11px] text-red-300/80 font-mono leading-snug">
+            {bridgeState.reason}{bridgeState.code ? ` (${bridgeState.code})` : ''}
+          </div>
+        )}
         <InfoRow label="Device IP"  value={deviceInfo.host} />
         <InfoRow label="Device ID"  value={deviceInfo.deviceId} />
         <InfoRow label="Serial"     value={deviceInfo.serialNum} />
@@ -232,6 +250,22 @@ function StatusPopover({ deviceInfo, connected, sendSet, onHostChange, xtouchInf
             Connect
           </button>
         </form>
+        <div className="mt-1.5 text-[10px] text-zinc-500 font-mono">
+          {deviceInfo.hostSource === 'saved' ? (
+            <>
+              Saved — overrides SCM820_HOST.{' '}
+              <button
+                type="button"
+                onClick={onHostReset}
+                className="text-blue-400 hover:text-blue-300 underline underline-offset-2"
+              >
+                Reset to {deviceInfo.envHost || 'env default'}
+              </button>
+            </>
+          ) : (
+            'Using SCM820_HOST. A host set here is saved and wins after restart.'
+          )}
+        </div>
       </div>
 
       {/* X-Touch status */}
@@ -290,8 +324,10 @@ function StatusPopover({ deviceInfo, connected, sendSet, onHostChange, xtouchInf
 }
 
 export default function App() {
-  const { sendSet, sendGet, sendTestCommand, meterLevelsRef, debugLogRef, updateDeviceHost, updateXtouchConfig, loadingProgress } = useSCM820();
+  const { sendSet, sendGet, sendTestCommand, meterLevelsRef, debugLogRef, updateDeviceHost, resetDeviceHost, updateXtouchConfig, loadingProgress } = useSCM820();
   const connected = useMixerStore((s) => s.connected);
+  const bridgeState = useMixerStore((s) => s.bridgeState);
+  const status = connectionLabel(connected, bridgeState);
   const deviceInfo = useMixerStore((s) => s.deviceInfo);
   const xtouchConnected = useMixerStore((s) => s.xtouchConnected);
   const xtouchInfo = useMixerStore((s) => s.xtouchInfo);
@@ -378,6 +414,11 @@ export default function App() {
     setShowModal(false);
   }
 
+  async function handleHostReset() {
+    await resetDeviceHost();
+    setShowPopover(false);
+  }
+
   async function handleAuxSwapStripChange(strip) {
     setAuxSwapStrip(strip);
     localStorage.setItem('auxSwapStrip', String(strip));
@@ -423,6 +464,7 @@ export default function App() {
         <div className="relative">
           <button
             onClick={() => setShowPopover((v) => !v)}
+            title={status.reason || undefined}
             className="flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-zinc-700 transition-colors"
           >
             <div
@@ -430,8 +472,8 @@ export default function App() {
                 connected ? 'bg-green-400 shadow-[0_0_6px_#4ade80]' : 'bg-red-500'
               }`}
             />
-            <span className="text-xs text-zinc-400 font-mono">
-              {connected ? 'Connected' : 'Disconnected'}
+            <span className={`text-xs font-mono ${status.reason ? 'text-red-400' : 'text-zinc-400'}`}>
+              {status.short}
             </span>
           </button>
 
@@ -441,8 +483,10 @@ export default function App() {
               <StatusPopover
                 deviceInfo={deviceInfo}
                 connected={connected}
+                bridgeState={bridgeState}
                 sendSet={sendSet}
                 onHostChange={handleHostChange}
+                onHostReset={handleHostReset}
                 xtouchInfo={xtouchInfo}
                 xtouchConnected={xtouchConnected}
                 autoCheckUpdates={autoCheckUpdates}
@@ -456,8 +500,11 @@ export default function App() {
       </header>
 
       {!connected && (
-        <div className="flex items-center justify-center flex-1 gap-3 text-zinc-500 text-sm font-mono">
-          <span>Waiting for SCM820 connection…</span>
+        <div className="flex flex-wrap items-center justify-center flex-1 gap-3 text-zinc-500 text-sm font-mono px-4 text-center">
+          <span>
+            Waiting for SCM820 connection{bridgeState?.host ? ` at ${bridgeState.host}:${bridgeState.port}` : ''}…
+            {status.reason && <span className="block text-red-400/90 text-xs mt-1">{status.reason}</span>}
+          </span>
           <button
             onClick={() => setShowModal(true)}
             className="text-blue-400 hover:text-blue-300 underline underline-offset-2"

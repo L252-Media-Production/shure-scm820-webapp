@@ -80,6 +80,8 @@ function buildChannels() {
 
 export const useMixerStore = create((set) => ({
   connected: false,
+  // TCP bridge state from the server: { state, code, reason, host, port } or null
+  bridgeState: null,
   channels: buildChannels(),
 
   deviceInfo: {
@@ -118,6 +120,8 @@ export const useMixerStore = create((set) => ({
   xtouchInfo: { localPort: 5004, connectedHost: null },
 
   setConnected: (connected) => set({ connected }),
+
+  setBridgeState: (bridgeState) => set({ bridgeState }),
 
   setDeviceInfo: (info) => set((state) => ({ deviceInfo: { ...state.deviceInfo, ...info } })),
 
